@@ -13,7 +13,7 @@
 //! list, and the title creates its second batch 23 s before its world)
 //! asks for it ahead of the queue and waits ([`ready`]).
 //!
-//! A graphics pipeline made before any draw asked for it is released as
+//! By default, a graphics pipeline made before any draw asked for it is released as
 //! soon as it is made ([`Pending::make`]): what its making leaves is its
 //! cached blob on disk (`super::blobs`), compiled if the host had none or
 //! refused the one it had, and the first draw with it makes it again from
@@ -21,7 +21,7 @@
 //! alive, each of the 95,000 held its own cache of the driver's code and
 //! its SPIR-V in the host's memory for the whole run (11.7 GB resident in
 //! one run, the size of the blobs on disk), for the few thousand a
-//! session draws with.
+//! session draws with. `LARP_KEEP_WARM_PIPELINES=1` retains them for the session.
 //!
 //! A compute pipeline is kept from its making on, as the title holds its
 //! own: it creates each of its few thousand before its world. They are the
@@ -114,7 +114,7 @@ impl Pending {
     }
 
     /// Makes the host pipeline, and keeps it if it is a compute pipeline,
-    /// if a draw has asked for it or if it cannot be made (which is kept
+    /// if a draw has asked for it, warm retention is enabled, or it cannot be made (which is kept
     /// as the answer); a graphics pipeline nothing has asked for is
     /// released, its blob on disk, and stands as not queued again. That
     /// choice is made under the queue's lock, where a first ask queues it
@@ -151,7 +151,9 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
-        let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        let computes = self.computes();
+        let retain_graphics = !computes && keep_warm_pipelines();
+        let warming = !computes && !retain_graphics && self.asked.load(Ordering::Relaxed) == u64::MAX;
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
@@ -171,8 +173,7 @@ impl Pending {
             }
             made = host();
         }
-        let compute = made.is_some() && self.computes();
-        let keep = made.is_none() || compute || {
+        let keep = made.is_none() || computes || retain_graphics || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
             if !asked {
@@ -182,8 +183,16 @@ impl Pending {
             asked
         };
         if keep {
-            let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
-            kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
+            if made.is_some() {
+                let kept = if computes {
+                    &KEPT_COMPUTE
+                } else if retain_graphics && self.asked.load(Ordering::Relaxed) == u64::MAX {
+                    &KEPT_WARM_GRAPHICS
+                } else {
+                    &KEPT_FOR_DRAWS
+                };
+                kept.fetch_add(1, Ordering::Relaxed);
+            }
             let _ = self.made.set(made);
         } else {
             RELEASED.fetch_add(1, Ordering::Relaxed);
@@ -304,10 +313,20 @@ pub(crate) fn missing(p: &Pending) -> Option<String> {
     }
 }
 
-/// Graphics pipelines kept for the draws that asked for them, compute
-/// pipelines (all kept), and the graphics pipelines released as soon as
-/// made because nothing had asked ([`Pending::make`]).
+pub(super) fn keep_warm_pipelines() -> bool {
+    static KEEP: OnceLock<bool> = OnceLock::new();
+    *KEEP.get_or_init(|| {
+        let enabled = std::env::var_os("LARP_KEEP_WARM_PIPELINES").is_some_and(|v| v == "1");
+        if enabled {
+            tracing::info!("pipeline: retaining prewarmed graphics pipelines in memory");
+        }
+        enabled
+    })
+}
+
+/// Pipeline outcomes counted in [`Pending::make`].
 static KEPT_FOR_DRAWS: AtomicU64 = AtomicU64::new(0);
+static KEPT_WARM_GRAPHICS: AtomicU64 = AtomicU64::new(0);
 static KEPT_COMPUTE: AtomicU64 = AtomicU64::new(0);
 static RELEASED: AtomicU64 = AtomicU64::new(0);
 
@@ -329,13 +348,7 @@ pub(crate) fn waiting() -> u64 {
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
-    if p.asked.load(Ordering::Relaxed) == u64::MAX
-        && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
-        && let Some(base) = &p.base
-    {
-        // The next start makes the variant with its pipeline ([`listed`]).
-        super::created::note_quad(&base.key);
-    }
+    note_first_use(p, frame);
     if p.made.get().is_none() {
         start(p, REQUESTED);
         if !p.lasting()
@@ -359,6 +372,28 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     p.made.get()?.as_ref()
+}
+
+/// The draw can use its base pipeline until the quad-mask variant is ready.
+pub(crate) fn ready_quad(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    if !keep_warm_pipelines() {
+        return ready(p);
+    }
+    note_first_use(p, crate::frame::current());
+    if p.made.get().is_none() && workers() {
+        start(p, REQUESTED);
+    }
+    p.made.get()?.as_ref()
+}
+
+fn note_first_use(p: &Pending, frame: u64) {
+    if p.asked.load(Ordering::Relaxed) == u64::MAX
+        && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        && let Some(base) = &p.base
+    {
+        // The next start makes the variant with its pipeline ([`listed`]).
+        super::created::note_quad(&base.key);
+    }
 }
 
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
@@ -501,7 +536,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let started = Instant::now();
-    if claim(p) {
+    let made_here = claim(p);
+    if made_here {
         let _noted = crate::stall::doing(crate::stall::Doing::PipelineMake, frame);
         make_here(p);
     } else {
@@ -523,6 +559,20 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    if waited >= Duration::from_millis(50) && keep_warm_pipelines() && !holding_input() {
+        tracing::info!(
+            frame,
+            wait_ms = waited.as_millis() as u64,
+            pipeline = %p.key,
+            shaders = ?p.shaders,
+            compute = p.computes(),
+            quad_mask = p.base.is_some(),
+            lasting = p.lasting(),
+            prior_budget_drop = p.dropped_once.load(Ordering::Relaxed),
+            made_here,
+            "pipeline: long wait during gameplay"
+        );
+    }
     let mut episode = EPISODE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(e) = episode.as_mut() {
         e.waits += 1;
@@ -1334,6 +1384,7 @@ fn say_drained() {
             loaded = LOADED.load(Ordering::Relaxed),
             made_by_title_threads = MADE_HERE.load(Ordering::Relaxed),
             kept_for_draws = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
+            kept_warm_graphics = KEPT_WARM_GRAPHICS.load(Ordering::Relaxed),
             kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
             released_unasked = RELEASED.load(Ordering::Relaxed),
             not_made_blob_on_disk = super::blobs::PASSED_OVER.load(Ordering::Relaxed),

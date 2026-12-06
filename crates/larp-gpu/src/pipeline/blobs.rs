@@ -519,8 +519,19 @@ pub(crate) fn pipeline(
         let _call = call("make", name);
         create(None)?
     };
-    COUNTS.without[kind].add(created.elapsed());
+    let elapsed = created.elapsed();
+    COUNTS.without[kind].add(elapsed);
     MADE.fetch_add(1, Relaxed);
+    if elapsed >= Duration::from_millis(50) && super::make::keep_warm_pipelines() && !super::make::holding_input() {
+        tracing::info!(
+            frame = crate::frame::current(),
+            create_ms = elapsed.as_millis() as u64,
+            cache_key = name,
+            kind = KINDS[kind],
+            reason = %found,
+            "pipeline: slow creation without a usable cached blob"
+        );
+    }
     crate::host::trail(|| {
         format!(
             "pipeline blobs: made {} in {:.1} ms ({found})",
