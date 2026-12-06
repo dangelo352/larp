@@ -1,0 +1,22 @@
+LARP Quick Start for Windows
+
+1. Extract the entire ZIP to a folder.
+2. Double-click Play LARP.cmd.
+3. On the first run, choose your existing full LARP v1.1.6 Windows runtime
+   folder. Choose the folder that contains bin\larp.exe, not bin itself.
+4. If asked, select game_scarlett_master.exe from your own game folder.
+
+The runner remembers both paths. It starts the Series S profile at 1080p
+borderless and warms the pipeline cache. F10 opens the game's settings.
+Existing saves and settings are used from the runtime folder you pick.
+Logs are in the Quick Start folder under logs.
+
+This add-on includes the patched launcher executable. The full LARP runtime
+and your own game installation are required. Your PC builds its pipeline cache
+for its own GPU and driver. Keep that cache for the next launch.
+
+Source and build instructions
+https://github.com/dangelo352/larp/tree/rtx3090-smooth
+
+Performance settings and measurements
+https://github.com/dangelo352/larp/blob/rtx3090-smooth/docs/rtx-3090-performance.md
