@@ -16,7 +16,7 @@ This patch was built locally from the v1.1.6 source at `c048b3a`. The test machi
 
    ```powershell
    $env:LARP_KEEP_WARM_PIPELINES = '1'
-   $env:LARP_PIPELINE_WAIT_MS = '8'
+   $env:LARP_PIPELINE_WAIT_MS = '0'
    $env:LARP_FG_PACE_MADE = '0'
    $env:LARP_RESOLUTION = '1920x1080'
    $env:LARP_DISPLAY_MODE = 'borderless'
@@ -24,6 +24,8 @@ This patch was built locally from the v1.1.6 source at `c048b3a`. The test machi
    ```
 
 3. Launch with `--console series-s`. In F10, set the frame rate to 30, upscaler to DLSS Performance, Reflex to On, and frame generation to 2× with the FSR frame generator. This produces a target of 60 displayed FPS from 30 rendered FPS. Compare the same route with frame generation Off if moving objects appear doubled.
+
+The initial timing samples below used an 8 ms pipeline wait budget. Use `0` if faces, hair, or lighting turn black. This allows a newly needed pipeline to finish without dropping the first draw to the budget. Restart LARP to rebuild one-time lighting and character passes. The upstream report describes how a missed draw can leave those passes incomplete. [Upstream issue #335](https://github.com/gamingwithhomie/larp/issues/335)
 
 ## Observed results
 
