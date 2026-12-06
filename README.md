@@ -10,6 +10,7 @@ developer or publisher.
 
 This branch contains the locally tested [RTX 3090 frame-pacing patch](docs/rtx-3090-performance.md), based on v1.1.6.
 The [Windows Quick Start runner](tools/quick-start/START%20HERE.txt) launches the patched build with an existing LARP runtime.
+The [Windows release](https://github.com/dangelo352/larp/releases/latest) contains the compiled patch and Quick Start runner.
 
 > **Community & Backup Channel (Fluxer):** Join **[https://fluxer.gg/AIsq2bg7](https://fluxer.gg/AIsq2bg7)** for release announcements, AMD/Linux testing, troubleshooting, and backup updates.
 >
