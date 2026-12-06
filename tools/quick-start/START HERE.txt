@@ -11,6 +11,10 @@ borderless and warms the pipeline cache. F10 opens the game's settings.
 Existing saves and settings are used from the runtime folder you pick.
 Logs are in the Quick Start folder under logs.
 
+On an NVIDIA PC, close LARP and run NVIDIA Setup.cmd once for the 2048 MiB
+shader-heap profile. Windows asks for administrator permission if it needs to
+change the profile. The profile applies to larp.exe across installations.
+
 This add-on includes the patched launcher executable. The full LARP runtime
 and your own game installation are required. Your PC builds its pipeline cache
 for its own GPU and driver. Keep that cache for the next launch.

@@ -1,7 +1,8 @@
 param(
     [string]$RuntimeRoot,
     [string]$GameExe,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$NvidiaSetup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,16 @@ try {
     $patch = Join-Path $PSScriptRoot 'patch\larp.exe'
     if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) {
         throw 'Extract the whole Quick Start ZIP before opening Play LARP.cmd.'
+    }
+    if ($NvidiaSetup) {
+        $current = & $patch nv-profile
+        $current | Write-Host
+        if (($current -join "`n") -match 'shader heap 2048 MiB') { return }
+        if (Get-Process -Name larp -ErrorAction SilentlyContinue) { throw 'Close LARP before changing the NVIDIA profile.' }
+        $setup = Start-Process -FilePath $patch -ArgumentList @('nv-profile','--mb','2048') -Verb RunAs -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw 'NVIDIA setup did not complete.' }
+        & $patch nv-profile
+        exit $LASTEXITCODE
     }
 
     $runtimeSetting = Join-Path $PSScriptRoot 'runtime-folder.txt'
